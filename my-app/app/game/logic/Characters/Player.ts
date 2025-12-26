@@ -232,6 +232,9 @@ export class Player {
             }
 
         } else {
+            // Stop footstep sound when not moving
+            this.audioManager.stopFootstep();
+
             // Idle when looking around or standing
             if (this.isLookingAround || !this.isCrouching) {
                 // Reset to Idle

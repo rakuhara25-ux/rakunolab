@@ -10,6 +10,7 @@ export class AudioManager {
     private ambianceGain: GainNode | null = null;
     private roomAmbianceSource: AudioBufferSourceNode | null = null;
     private roomAmbianceGain: GainNode | null = null;
+    private footstepSource: AudioBufferSourceNode | null = null;
 
     private audioFiles = {
         footstep: '/audio/学校の廊下を走る.mp3',
@@ -52,14 +53,31 @@ export class AudioManager {
             try { this.roomAmbianceSource.stop(); } catch (e) { }
             this.roomAmbianceSource = null;
         }
+        if (this.footstepSource) {
+            try { this.footstepSource.stop(); } catch (e) { }
+            this.footstepSource = null;
+        }
         console.log(`[AudioManager] All sounds stopped`);
     }
 
     public playFootstep() {
+        // Stop any currently playing footstep
+        if (this.footstepSource) {
+            try { this.footstepSource.stop(); } catch (e) { }
+            this.footstepSource = null;
+        }
+
         if (this.buffers.has('footstep')) {
-            this.playFileSound(this.buffers.get('footstep')!, 0.15); // 1.5x of 0.1
+            this.footstepSource = this.playFileSound(this.buffers.get('footstep')!, 0.15); // 1.5x of 0.1
         } else {
             this.playSyntheticSound('footstep', 150, 0.1, 'noise', 0, 0.075); // 1.5x of 0.05
+        }
+    }
+
+    public stopFootstep() {
+        if (this.footstepSource) {
+            try { this.footstepSource.stop(); } catch (e) { }
+            this.footstepSource = null;
         }
     }
 
@@ -96,14 +114,16 @@ export class AudioManager {
         }
     }
 
-    private playFileSound(buffer: AudioBuffer, volume: number) {
+    private playFileSound(buffer: AudioBuffer, volume: number): AudioBufferSourceNode {
         const source = this.audioContext.createBufferSource();
         source.buffer = buffer;
+        source.loop = false; // Explicitly set to false to prevent looping
         const gain = this.audioContext.createGain();
         gain.gain.setValueAtTime(volume, this.audioContext.currentTime);
         source.connect(gain);
         gain.connect(this.audioContext.destination);
         source.start();
+        return source;
     }
 
     public setRoomAmbiance(active: boolean, isEntrance: boolean = false) {

@@ -360,6 +360,7 @@ export class GameManager {
                 this.fallTimer -= delta;
                 if (this.fallTimer <= 0) {
                     this.state = 'GAMEOVER';
+                    this.audioManager.stopAll();
                     this.emitUIUpdate();
                 }
             } else {
@@ -370,6 +371,7 @@ export class GameManager {
                 console.log("[GameManager] Time Over - Game Over");
                 this.timeLeft = 0;
                 this.state = 'GAMEOVER';
+                this.audioManager.stopAll();
                 this.emitUIUpdate();
             }
 
