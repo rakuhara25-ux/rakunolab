@@ -368,11 +368,24 @@ export class LevelManager {
     }
 
     public assignSpecialRooms(specialNames: string[]) {
+        // Reset all to original first
         this.doors.forEach(d => { d.roomId = d.originalRoomId; });
+
         const classrooms = this.doors.filter(d => d.originalRoomId !== 'ENTRANCE');
-        const shuffled = classrooms.sort(() => 0.5 - Math.random());
-        const selected = shuffled.slice(0, specialNames.length);
-        selected.forEach((door, index) => { door.roomId = specialNames[index]; });
+
+        // Fisher-Yates Shuffle
+        for (let i = classrooms.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [classrooms[i], classrooms[j]] = [classrooms[j], classrooms[i]];
+        }
+
+        // Assign Names
+        const selected = classrooms.slice(0, specialNames.length);
+        selected.forEach((door, index) => {
+            door.roomId = specialNames[index];
+            console.log(`[LevelManager] Assigned ${specialNames[index]} to room originally ${door.originalRoomId} at Floor ${door.floor}`);
+        });
+
         this.updateDoorLabels();
     }
 
@@ -393,21 +406,29 @@ export class LevelManager {
     public updateDoorLabels() {
         this.doors.forEach(d => {
             let mesh = this.labelMeshes.get(d.originalRoomId);
-            if (!mesh) {
-                mesh = this.createLabelMesh(d.roomId);
-                this.scene.add(mesh);
-                this.labelMeshes.set(d.originalRoomId, mesh);
-            } else {
-                const oldMap = (mesh.material as THREE.MeshBasicMaterial).map;
-                const newMesh = this.createLabelMesh(d.roomId);
-                (mesh.material as THREE.MeshBasicMaterial).map = (newMesh.material as THREE.MeshBasicMaterial).map;
-                if (oldMap) oldMap.dispose();
+
+            // Remove existing mesh to force full update
+            if (mesh) {
+                this.scene.remove(mesh);
+                if (mesh.material instanceof THREE.Material) {
+                    if ((mesh.material as any).map) (mesh.material as any).map.dispose();
+                    mesh.material.dispose();
+                }
+                mesh.geometry.dispose();
+                this.labelMeshes.delete(d.originalRoomId);
             }
+
+            // Create New Mesh
+            mesh = this.createLabelMesh(d.roomId);
+
+            // Position
             const floorY = (d.floor - 1) * this.floorHeight;
             const surfaceOffset = (d.x < 0) ? 0.27 : -0.27;
             mesh.position.set(d.x + surfaceOffset, floorY + 3.2, d.z);
             mesh.rotation.y = (d.x < 0) ? Math.PI / 2 : -Math.PI / 2;
-            if (!this.scene.children.includes(mesh)) this.scene.add(mesh);
+
+            this.scene.add(mesh);
+            this.labelMeshes.set(d.originalRoomId, mesh);
         });
     }
 

@@ -2,6 +2,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GameManager, GameState } from '../logic/GameManager';
 
+import Minimap from './Minimap';
+
 interface GameData {
     state: GameState;
     period: number;
@@ -12,6 +14,16 @@ interface GameData {
     isTakingClass?: boolean;
     activeKey?: string | null;
     fadeOpacity: number;
+    // Minimap Data
+    playerPos?: { x: number; z: number; facing: 'FORWARD' | 'BACKWARD' };
+    npcPositions?: { x: number; z: number; floor: number; active: boolean }[];
+    doors?: { x: number; z: number; floor: number; roomId: string }[];
+    // Conversation Trap properties
+    conversation?: {
+        isActive: boolean;
+        text: string;
+        canExit: boolean;
+    } | null;
 }
 
 export default function GameCanvas() {
@@ -26,7 +38,11 @@ export default function GameCanvas() {
         floor: 1,
         isTakingClass: false,
         activeKey: null,
-        fadeOpacity: 0
+        fadeOpacity: 0,
+        playerPos: { x: 0, z: 0, facing: 'FORWARD' },
+        npcPositions: [],
+        doors: [],
+        conversation: null
     });
 
     useEffect(() => {
@@ -53,22 +69,16 @@ export default function GameCanvas() {
         }
     };
 
-    // MiniMap Calc
-    // Corridor is 100m long. Z 0 to -100.
-    // Map height 200px. 2px per meter.
-    // Player Z (-50) -> Top 100px.
-    // Z is negative. 0 is Bottom, -100 is Top.
-    // Helper to map Z to %
-    const getMapY = () => {
-        // Player Z is 0 (start) to -100 (end).
-        // Let's map 0 to 100% (Bottom) and -100 to 0% (Top).
-        const z = gameRef.current ? gameRef.current['player']['z'] : 0;
-        // Need public access to player z or pass it in data.
-        // gameRef.current.player is private.
-        // But we passed data.floor maybe we add z to data?
-        // For now let's mock or use data if we add it. 
-        // To save bandwith, let's just guess or add Z to emit.
-        return Math.abs(z); // 0 to 100
+    const handleConversationAdvance = () => {
+        if (gameRef.current) {
+            gameRef.current.advanceConversation();
+        }
+    };
+
+    const handleConversationExit = () => {
+        if (gameRef.current) {
+            gameRef.current.exitConversation();
+        }
     };
 
     return (
@@ -198,18 +208,15 @@ export default function GameCanvas() {
                         </div>
 
                         {/* Minimap */}
-                        <div style={{
-                            position: 'absolute', bottom: '20px', left: '20px',
-                            width: '100px', height: '200px', background: 'rgba(255, 255, 255, 0.1)',
-                            border: '2px solid white'
-                        }}>
-                            {/* Simple dot for player. Only updates when data updates (throttle) */}
-                            {/* To make it smooth, we might need a separate raf for minimap or just accept lag */}
-                            {/* Actually, let's just put a static "MAP" text for now as Z isn't passed */}
-                            <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.5 }}>
-                                MAP
-                            </div>
-                        </div>
+                        {data.playerPos && (
+                            <Minimap
+                                playerPos={data.playerPos}
+                                npcPositions={data.npcPositions || []}
+                                doors={data.doors || []}
+                                currentFloor={data.floor}
+                                targetRoom={data.target}
+                            />
+                        )}
 
                         {/* Active Key Indicator */}
                         {data.activeKey && (
@@ -222,8 +229,94 @@ export default function GameCanvas() {
                             </div>
                         )}
 
-                        {/* Taking Class Overlay */}
-                        {data.isTakingClass && (
+                        {/* CONVERSATION TRAP UI */}
+                        {data.conversation && data.conversation.isActive && (
+                            <div style={{
+                                position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
+                                pointerEvents: 'auto', zIndex: 50,
+                                display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center'
+                            }}>
+                                {/* Darken Background */}
+                                <div style={{
+                                    position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
+                                    background: 'rgba(0,0,0,0.6)'
+                                }} />
+
+                                {/* Character Image */}
+                                <img
+                                    src="/student_portrait.png"
+                                    alt="Student"
+                                    style={{
+                                        position: 'absolute',
+                                        bottom: '200px', // Just above text box
+                                        left: '50%',
+                                        transform: 'translateX(-50%)',
+                                        height: '60%', // Adjust size
+                                        objectFit: 'contain',
+                                        zIndex: 1
+                                    }}
+                                />
+
+                                {/* Dialogue Box */}
+                                <div style={{
+                                    position: 'relative', zIndex: 2,
+                                    width: '80%', height: '200px',
+                                    marginBottom: '30px',
+                                    background: 'rgba(0, 0, 0, 0.8)',
+                                    border: '4px solid white',
+                                    borderRadius: '10px',
+                                    padding: '20px',
+                                    display: 'flex', flexDirection: 'column',
+                                    boxShadow: '0 0 20px rgba(0,0,0,0.8)'
+                                }}>
+                                    <div style={{ fontSize: '1.5rem', color: '#ffaa00', marginBottom: '10px' }}>
+                                        My Friend
+                                    </div>
+                                    <div style={{ fontSize: '1.8rem', color: 'white', flex: 1 }}>
+                                        {data.conversation.text}
+                                    </div>
+
+                                    {/* Action Buttons */}
+                                    <div style={{ alignSelf: 'flex-end' }}>
+                                        {!data.conversation.canExit ? (
+                                            <button
+                                                onClick={handleConversationAdvance}
+                                                style={{
+                                                    padding: '10px 30px', fontSize: '1.2rem',
+                                                    background: 'transparent', border: '2px solid white', color: 'white',
+                                                    borderRadius: '20px', cursor: 'pointer',
+                                                    animation: 'blink 1.5s infinite'
+                                                }}
+                                            >
+                                                ▼ Next
+                                            </button>
+                                        ) : (
+                                            <button
+                                                onClick={handleConversationExit}
+                                                style={{
+                                                    padding: '10px 30px', fontSize: '1.2rem',
+                                                    background: '#ff4444', border: 'none', color: 'white',
+                                                    borderRadius: '20px', cursor: 'pointer',
+                                                    fontWeight: 'bold', boxShadow: '0 0 10px #ff4444'
+                                                }}
+                                            >
+                                                Leave Room
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                                <style>{`
+                                    @keyframes blink {
+                                        0% { opacity: 1; }
+                                        50% { opacity: 0.5; }
+                                        100% { opacity: 1; }
+                                    }
+                                `}</style>
+                            </div>
+                        )}
+
+                        {/* Taking Class Overlay (Only if NOT stuck in conversation) */}
+                        {data.isTakingClass && !data.conversation?.isActive && (
                             <div style={{
                                 position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
                                 display: 'flex', flexDirection: 'column',

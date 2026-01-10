@@ -45,6 +45,19 @@ export class GameManager {
     // Callbacks for UI
     public onStateChange?: (state: any) => void;
 
+    // Conversation Trap
+    private isConversationActive: boolean = false;
+    private conversationLineIndex: number = 0;
+    private conversationLines: string[] = [
+        "Are? Where are you going?",
+        "That's not our classroom!",
+        "Did you forget where we sit?",
+        "Wait, do you have the notes for next class?",
+        "Haha, you're always so forgetful!",
+        "Alright, you better hurry!"
+    ];
+    public canExitConversation: boolean = false;
+
     constructor(container: HTMLElement, onStateChange?: (state: any) => void) {
         this.container = container;
         this.onStateChange = onStateChange;
@@ -195,6 +208,12 @@ export class GameManager {
 
     private handleKeyDown = (e: KeyboardEvent) => {
         let changed = false;
+
+        // Input Block during Conversation
+        if (this.isConversationActive) {
+            return;
+        }
+
         switch (e.code) {
             case 'ArrowUp':
                 if (!this.keys.up) {
@@ -295,7 +314,21 @@ export class GameManager {
                         (door.x > 0 && dir === ((this.player.facing === 'FORWARD') ? 1 : -1));
                     return door.floor === this.player.currentFloor && Math.abs(door.z - this.player.getPosition().z) < 2.5 && isCorrectSide;
                 });
-                isEntrance = d?.originalRoomId === 'ENTRANCE';
+                if (d) {
+                    isEntrance = d.originalRoomId === 'ENTRANCE';
+
+                    // TRAP CHECK!
+                    // If trying to ENTER (not in room) a room that IS NOT TARGET
+                    if (!this.player.isInRoom && d.roomId !== this.targetRoom) {
+                        const roll = Math.random();
+                        console.log(`[GameManager] Wrong Room Check. Target: ${this.targetRoom}, Attempt: ${d.roomId}. Roll: ${roll}`);
+                        if (roll < 0.5) { // 50% chance
+                            // Trigger Trap
+                            this.triggerConversationTrap(d.roomId);
+                            return;
+                        }
+                    }
+                }
             }
 
             if (!isEntrance) {
@@ -306,6 +339,63 @@ export class GameManager {
             }
         }
         this.player.attemptRoomInteraction(dir);
+    }
+
+    private triggerConversationTrap(roomId: string) {
+        this.isConversationActive = true;
+        this.conversationLineIndex = 0;
+        this.canExitConversation = false;
+
+        // Enter room visually but stuck? Or just stand at door?
+        // Prompt implies "entered wrong room", so maybe we enter THEN get stopped.
+        // But transitioning takes time. Let's trigger transition and THEN conversation.
+        // Actually, let's keep it simple: We enter the room, and the UI pops up immediately blocking exit.
+
+        // Let's do a transition to enter the room first, then lock keys.
+        this.triggerTransition(() => {
+            // We need to find the door again or pass it... 
+            // Actually attemptRoomInteraction finds it.
+            // We can manually call player enter logic here or utilize existing flow.
+            // But existing flow is inside handleSideValues logic.
+            // To simplify, let's just forcefully enter the room.
+
+            // Re-find the door since we are inside callback
+            const doors = this.levelManager.getDoors();
+            const d = doors.find(door => door.roomId === roomId && door.floor === this.player.currentFloor);
+            if (d) {
+                // Determine dir again? Or just pass 0 since we force it.
+                // We need to know side to position player.
+                const dir = d.x < 0 ? -1 : 1;
+                this.player.enterRoom(d.roomId, dir, d.x);
+            }
+        });
+
+        // We delay the conversation UI slightly to appear after transition logic starts
+        setTimeout(() => {
+            this.emitUIUpdate();
+        }, 500);
+    }
+
+    public advanceConversation() {
+        if (!this.isConversationActive) return;
+
+        this.conversationLineIndex++;
+        if (this.conversationLineIndex >= this.conversationLines.length) {
+            this.canExitConversation = true;
+        }
+        this.emitUIUpdate();
+    }
+
+    public exitConversation() {
+        this.isConversationActive = false;
+        this.canExitConversation = false;
+        this.conversationLineIndex = 0;
+
+        // Exit room automatically
+        this.triggerTransition(() => {
+            this.player.exitRoom();
+        });
+        this.emitUIUpdate();
     }
 
     private handleKeyUp = (e: KeyboardEvent) => {
@@ -364,6 +454,7 @@ export class GameManager {
                     this.emitUIUpdate();
                 }
             } else {
+                // Timer continues even during conversation trap! (Time Loss)
                 this.timeLeft -= delta;
             }
 
@@ -381,14 +472,28 @@ export class GameManager {
                 this.nextPeriod();
             }
 
-            this.player.update(delta, this.keys);
+            // Only update player movement if no conversation AND not transitioning
+            if (!this.isConversationActive && !this.isTransitioning) {
+                this.player.update(delta, this.keys);
+            } else if (this.isConversationActive) {
+                // Pass empty input to keep animations idle during conversation
+                this.player.update(delta, { up: false, down: false, left: false, right: false, space: false, c: false });
+            } else if (this.isTransitioning) {
+                // Paused during transition to prevent movement drift causing entry failure
+                this.player.update(delta, { up: false, down: false, left: false, right: false, space: false, c: false });
+            }
+
             const playerPos = {
                 x: this.player.getPosition().x,
                 z: this.player.getPosition().z,
                 floor: this.player.currentFloor,
                 isInRoom: this.player.isInRoom
             };
-            this.npcs.forEach(npc => npc.update(delta, playerPos));
+
+            // Should usually update NPCs unless precise freeze needed. Freezing is safer.
+            if (!this.isTransitioning) {
+                this.npcs.forEach(npc => npc.update(delta, playerPos));
+            }
             this.levelManager.updateDoors(delta, this.player.mesh.position.z, this.player.currentFloor, this.player.currentRoomId);
             this.levelManager.update(delta);
 
@@ -404,6 +509,7 @@ export class GameManager {
         this.state = 'LOBBY';
         this.audioManager.stopAll();
         this.currentPeriod = 1;
+        this.isConversationActive = false; // Reset
         this.player.exitRoom();
         this.emitUIUpdate();
     }
@@ -433,7 +539,17 @@ export class GameManager {
                 floor: this.player.currentFloor,
                 isTakingClass: this.player.isInRoom,
                 activeKey: this.activeKey,
-                fadeOpacity: this.fadeOpacity
+                fadeOpacity: this.fadeOpacity,
+                // Minimap Data
+                playerPos: { x: this.player.getPosition().x, z: this.player.getPosition().z, facing: this.player.facing },
+                npcPositions: this.npcs.map(n => ({ x: n.x, z: n.z, floor: n.floor, active: n.active })),
+                doors: this.levelManager.getDoors().map(d => ({ x: d.x, z: d.z, floor: d.floor, roomId: d.roomId })),
+                // Conversation Data
+                conversation: this.isConversationActive ? {
+                    isActive: true,
+                    text: this.conversationLines[this.conversationLineIndex] || "...",
+                    canExit: this.canExitConversation
+                } : null
             });
         }
     }
